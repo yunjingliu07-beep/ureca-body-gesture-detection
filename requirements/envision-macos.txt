@@ -1,0 +1,16 @@
+# Standalone Apple Silicon / Python 3.12 LightGBM worker. See README.md.
+mediapipe==0.10.21
+numpy==1.26.4
+opencv-contrib-python==4.11.0.86
+protobuf==4.25.9
+lightgbm==4.6.0
+scikit-learn==1.7.2
+jax==0.4.35
+scipy==1.16.3
+pandas==2.2.3
+moviepy==2.2.1
+umap-learn==0.5.11
+shapedtw==1.0.3
+plotly==5.5.0
+dash==3.4.0
+tqdm==4.70.1

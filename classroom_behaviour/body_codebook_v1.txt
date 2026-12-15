@@ -1,0 +1,16 @@
+Classify only visible teacher movements supported by the ordered coordinates. Use surrounding rows for context. Return events inside the core interval, in original video seconds. Use the whole trajectory, hand shape, relative position, timing and landmark quality. A candidate may contain zero, one or several events. Report one most specific label per movement. Simultaneous independent movements may overlap. Return evidence that can be checked against the coordinates. Leave teaching intentions, pointing targets, emotions, learning outcomes and STP judgements unspecified.
+
+- B01 Pointing — a distinct directional indication, including sequential points and pointing towards the ear or mouth. A stationary raised index finger alone is insufficient.
+- B02 Tracing — a finger or hand follows a continuous path or outline. Include shapes outlined in the air. Favour B05 for a broad whole-hand pass.
+- B03 Beat gesture — short, distinct pulses or a sharp downward chop. Count a continuous series once. Speech timing is unavailable.
+- B04 Representational gesture — a recognisable mimed action or coordinated display of size, position or spatial relationships. Require observable evidence beyond ordinary hand movement.
+- B05 Sweeping gesture — a broad continuous pass of the extended hand and forearm across an area relative to the torso.
+- B06 Finger raising — one or more selected digits held upright or a changing counting sequence. Keep a fully open hand within a count in B06. An isolated thumbs-up is B09.
+- B07 Open-palm or raised-hand gesture — a presented upward or outward palm, or an open hand above shoulder level. A continuous change of height or orientation counts once.
+- B08 Beckoning — a distinct inward pull or inward finger curl. Ordinary arm withdrawal is insufficient.
+- B09 Thumbs-up — thumb upwards with four fingers curled, outside a counting sequence.
+- B10 Ear cupping — a curved hand beside or behind an ear. A finger pointing to an ear is B01. Require visible hand shape.
+- B11 Clapping — rapid convergence of both hands with credible palm contact. A coordinated series counts once. Image-plane overlap alone is insufficient.
+- OTHER — a clearly observed movement outside the codebook. UNCERTAIN — movement with missing, ambiguous or conflicting evidence. Use UNCERTAIN when coordinates cannot resolve alternatives. Return an empty event list for an observable core with no movement.
+
+Output only JSON matching the supplied schema. Use the teacher's anatomical side. Include the distinguishing motion or a specific reason for uncertainty.

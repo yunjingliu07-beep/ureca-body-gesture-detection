@@ -451,7 +451,7 @@ class BodyGestureExtractor:
 
     def __enter__(self):
         import mediapipe as mp
-        from .landmarks import FaceHandLandmarkers
+        from .hand_tracking import HandTracker
         try:
             options = mp.tasks.vision.PoseLandmarkerOptions(
                 base_options=mp.tasks.BaseOptions(model_asset_path=str(self.pose_model),
@@ -460,7 +460,7 @@ class BodyGestureExtractor:
                 output_segmentation_masks=True,
             )
             self.pose = self.stack.enter_context(mp.tasks.vision.PoseLandmarker.create_from_options(options))
-            self.hands = self.stack.enter_context(FaceHandLandmarkers(1, hand_model=self.hand_model))
+            self.hands = self.stack.enter_context(HandTracker(self.hand_model))
         except BaseException:
             self.stack.close()
             raise
@@ -469,7 +469,7 @@ class BodyGestureExtractor:
     def __exit__(self, *exc):
         return self.stack.__exit__(*exc)
 
-    def process(self, image, timestamp_ms, timestamp_s):
+    def measure(self, image, timestamp_ms):
         result = self.pose.detect_for_video(image, timestamp_ms)
         pose = np.full((33, 5), np.nan)
         world = np.full_like(pose, np.nan)
@@ -478,29 +478,21 @@ class BodyGestureExtractor:
         if result.pose_landmarks:
             landmarks = result.pose_landmarks[0]
             pose[:] = [[p.x, p.y, p.z, p.visibility, p.presence] for p in landmarks]
-            world[:] = [[p.x, p.y, p.z, p.visibility, p.presence] for p in result.pose_world_landmarks[0]]
+            if result.pose_world_landmarks:
+                world[:] = [[p.x, p.y, p.z, p.visibility, p.presence] for p in result.pose_world_landmarks[0]]
             self.points = visible_points(landmarks, self.width, self.height, self.detector.rules.visibility)
             if result.segmentation_masks:
                 mask = result.segmentation_masks[0].numpy_view().copy()
-        args = {}
-        if self.hand_model is not None:
-            for name, array in self.hands.arrays.items():
-                if array.dtype.kind == "b":
-                    array[:] = False
-                elif array.dtype.kind in "f":
-                    array[:] = np.nan
-                else:
-                    array[:] = ""
-            self.hands.process(image, timestamp_ms, 0, self.width, self.height)
-            args = {"hands": self.hands.arrays["hand_landmarks"][0],
-                    "hand_detected": self.hands.arrays["hand_detected"][0],
-                    "handedness": self.hands.arrays["hand_handedness"][0],
-                    "handedness_scores": self.hands.arrays["hand_handedness_scores"][0]}
-        self.hand_observations = args
+        self.hand_observations = self.hands.measure(image, timestamp_ms, self.width, self.height)
+        return bool(result.pose_landmarks), mask, pose, world
+
+    def process(self, image, timestamp_ms, timestamp_s):
+        detected, mask, pose, world = self.measure(image, timestamp_ms)
+        args = self.hand_observations
         states, info = self.detector.update(pose, world, timestamp_s, **args)
-        info["pose_detected"] = bool(result.pose_landmarks)
+        info["pose_detected"] = detected
         return states, info, mask, pose, world
 
-    def draw(self, image):
+    def draw(self, image, hand_slots=None):
         draw_skeleton(image, self.points)
-        self.hands.draw(image)
+        self.hands.draw(image, hand_slots)

@@ -44,7 +44,7 @@ DEFAULT_INPUT = PROJECT_DIR / "data/videos/calculus_lecture.webm"
 
 def load_settings(path=None):
     settings = json.loads(path.read_text()) if path else {}
-    allowed = {"body", "face", "head", "gaze", "camera_motion", "objects", "scene", "confirmation_s"}
+    allowed = {"body", "face", "head", "gaze", "camera_motion", "objects", "scene", "confirmation_s", "codebook"}
     if set(settings) - allowed:
         raise ValueError(f"Unknown config sections: {sorted(set(settings) - allowed)}")
     body = BodyRules(**settings.get("body", {}))
@@ -91,6 +91,8 @@ def draw_panel(frame, states, info, timestamp_s):
     panel_w = min(width - 8, max(150, round(width * 0.38)))
     x, y = max(0, width - panel_w - 8), 8
     lines = [f"Behaviours | {timestamp_s:.2f}s"]
+    status_lines = info.get("status_lines", ())
+    lines.extend(status_lines)
     if info.get("smile_level"):
         lines.append("Smile level: " + info["smile_level"])
     held = info.get("held_objects", [])
@@ -137,8 +139,8 @@ def draw_panel(frame, states, info, timestamp_s):
         # Long annotation names also need to fit the panel.
         text_width = cv2.getTextSize(line, font, scale, 1)[0][0]
         fitted = scale * min(1, (panel_w - 18) / max(1, text_width))
-        cv2.putText(frame, line, (x + 8, y + (index + 1) * line_h), font,
-                    fitted, (255, 255, 255), 1, cv2.LINE_AA)
+        color = (65, 215, 255) if index == 1 and info.get("detector_candidate") else (255, 255, 255)
+        cv2.putText(frame, line, (x + 8, y + (index + 1) * line_h), font, fitted, color, 1, cv2.LINE_AA)
 
 
 class EventWriter:
@@ -187,8 +189,16 @@ def build_parser():
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--seconds", type=float, default=30, help="First N seconds; default: 30")
     duration.add_argument("--full-video", dest="seconds", action="store_const", const=None)
-    parser.add_argument("--window-seconds", type=float, default=30.0,
-                        help="Consecutive gesture-summary windows in source seconds; default: 30")
+    parser.add_argument("--window-seconds", type=float,
+                        help="Summary window length in seconds; defaults: legacy 30, codebook 600")
+    parser.add_argument("--pipeline", choices=("legacy", "codebook"), default="legacy")
+    parser.add_argument("--agent-mode", choices=("export", "remote", "import"))
+    parser.add_argument("--agent-transport", choices=("http", "chatgpt"),
+                        help="Remote classifier connection; chatgpt reuses the local Codex CLI sign-in")
+    parser.add_argument("--resume-run", type=Path, help="Reuse a codebook run's extracted measurements")
+    parser.add_argument("--responses-dir", type=Path, help="Directory with saved agent responses")
+    parser.add_argument("--detector-segments", type=Path, help="Offline Envision segments CSV with a .manifest.json sidecar")
+    parser.add_argument("--envision-python", type=Path, help="Interpreter in an optional isolated detector environment")
     parser.add_argument("--pose-model", type=Path, default=PROJECT_DIR / "models/pose_landmarker_full.task")
     parser.add_argument("--hand-model", type=Path, default=PROJECT_DIR / "models/hand_landmarker.task")
     local_openface = PROJECT_DIR / "external/OpenFace/build/bin/FeatureExtraction"
@@ -258,8 +268,22 @@ def main(argv=None):
         return report
     if args.seconds is not None and (not math.isfinite(args.seconds) or args.seconds <= 0):
         parser.error("--seconds must be positive and finite")
-    if not math.isfinite(args.window_seconds) or args.window_seconds <= 0:
+    if args.window_seconds is not None and (not math.isfinite(args.window_seconds) or args.window_seconds <= 0):
         parser.error("--window-seconds must be positive and finite")
+    if args.pipeline == "legacy" and any((args.agent_mode, args.agent_transport, args.resume_run, args.responses_dir,
+                                             args.detector_segments, args.envision_python)):
+        parser.error("Codebook options require --pipeline codebook")
+    if args.pipeline == "legacy" and args.window_seconds is None:
+        args.window_seconds = 30.0
+    if args.pipeline == "codebook":
+        args.agent_mode = args.agent_mode or "export"
+        if args.agent_transport and args.agent_mode != "remote":
+            parser.error("--agent-transport requires --agent-mode remote")
+        if bool(args.responses_dir) != (args.agent_mode == "import"):
+            parser.error("--agent-mode import requires --responses-dir; other modes do not use it")
+        if args.resume_run:
+            from .codebook_pipeline import finish_run
+            return finish_run(args, draw_panel)
     if not 0 <= args.mask_opacity <= 1 or not 0 <= args.mask_threshold <= 1:
         parser.error("Invalid mask settings")
     if not all(math.isfinite(v) for v in args.teacher_roi) or not (0 <= args.teacher_roi[0] < args.teacher_roi[2] <= 1 and 0 <= args.teacher_roi[1] < args.teacher_roi[3] <= 1):
@@ -270,6 +294,10 @@ def main(argv=None):
     print(f"Teaching-aid detection: {args.teaching_aids.upper()}", flush=True)
     try:
         body_rules, tracking, scene, confirmation = load_settings(args.config)
+        if args.pipeline == "codebook":
+            from .codebook_rules import Settings
+            Settings(**(json.loads(args.config.read_text()).get("codebook", {}) if args.config else {}))
+            resolve_executable(args.ffmpeg, "ffmpeg")
         if not args.no_face:
             if args.hmad_results and not args.openface_csv:
                 raise ValueError("--hmad-results requires its matching --openface-csv")
@@ -320,6 +348,11 @@ def main(argv=None):
         if not args.no_face:
             csv_path, hmad_directory, native_manifest = prepare_native(args, args.output_dir / "native", duration_s, roi)
             face_assets = build_face_timeline(csv_path, hmad_directory, args.output_dir / "face_analysis.jsonl", tracking, cut_times)
+        if args.pipeline == "codebook":
+            from .codebook_pipeline import finish_run, measure_run
+            measure_run(args, stack, cap, fps, limit, (width, height), roi, cut_times, models,
+                        body_rules, tracking, scene, native_manifest, face_assets, render_mask, draw_scene)
+            return finish_run(args, draw_panel)
         paths = {key: args.output_dir / f"{args.input.stem}_{key}.{extension}" for key, extension in
                  (("behaviours", "mp4"), ("frames", "csv"), ("events", "csv"), ("windows", "csv"),
                   ("metadata", "json"), ("preview", "jpg"))}

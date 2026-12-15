@@ -1,324 +1,207 @@
-# Classroom behaviour extraction
+# URECA classroom behaviour recognition
 
-The pipeline combines **OpenFace 2.2 + HMAD**, MediaPipe Pose/Hands and
-**Grounding DINO** to annotate a selected teacher's visible behaviour:
+This offline pipeline analyses one selected teacher in a recorded lecture. Use
+`--pipeline codebook` for the research workflow. It reports **11 body gestures,
+4 head movements, and 3 facial expressions** and produces a masked review video
+with timestamped evidence. The separate legacy review remains the CLI default.
 
-- Head turns, completed nods and head shakes.
-- Smile intensity, eyebrow raising/frowning, blinks and coarse gaze direction.
-- Movement toward/away from a fixed camera, requiring corroborating torso scale.
-- Holding configured teaching aids: pen, pencil, marker, chalk, pointer, remote,
-  book, paper or tablet.
-- Existing body, arm, finger, hand-motion and classroom-location behaviours.
+## How the research pipeline works
 
-Facial analysis is offline and uses the native
-OpenFace executable and HMAD's R models. Teaching-aid holding and camera-relative
-movement are project heuristics awaiting accuracy validation on annotated clips.
-A smile does not establish happiness; holding a marker does not establish writing.
+| Stage | What runs | What it produces |
+| --- | --- | --- |
+| Select the teacher | Use a fixed crop and the requested prefix or full recording. The pipeline checks for camera cuts. | Source duration, crop, frame rate, and cut times in the run manifest |
+| Measure body and hands | MediaPipe Pose and Hands run at the source frame rate. The pose model supplies the teacher silhouette. Hand detections are matched to the teacher's pose wrists using distance, handedness, and recent observations. | `pose_hands.csv` and the base review video |
+| Find and recognise body gestures | EnvisionHGDetector scans the cropped video locally and proposes gesture intervals. The pipeline slices the saved landmarks into candidate chunks. A configured ChatGPT or HTTP classifier can label those chunks. | `segments.csv`, `agent_inputs/`, validated replies, and B01–B11 events |
+| Recognise head movements | OpenFace extracts head pitch, yaw, and roll on a 25 fps analysis copy. Local trajectory rules classify nodding, shaking, tilting, and scanning across the full selection. | H01–H04 events and head-cycle counts |
+| Recognise facial expressions | HMAD uses native OpenFace measurements to infer smile and brow states. Local quality gates and duration rules turn usable states into episodes. | F01–F03 events for smiling, eyebrow raising, and frowning as a brow-lowering proxy |
+| Merge and report | The pipeline aligns observations and events in source-video seconds. It overlays labels on the video and aggregates evidence by window. | `codebook_frames.csv`, `codebook_events.csv`, `codebook_windows.csv`, and the review MP4 |
 
-## Repository layout
+All head and face processing runs locally, including during periods with no
+body candidates. Body classification sends only allowlisted teacher pose and
+hand coordinates, timings, quality flags, and the codebook when you select a
+remote transport. Video, audio, and detailed facial measurements stay local.
 
-从仓库根目录运行下面的命令。代码已归入 Python 包，入口为
-`python -m classroom_behaviour`。整理说明与旧文件名对照见
-[docs/reorganization.md](docs/reorganization.md)。
+See [recognition rules and outputs](docs/behaviour_rules.md) for the complete
+code list, evidence requirements, coordinate conventions, and audit procedure.
 
-| 路径 | 用途 |
-| --- | --- |
-| `classroom_behaviour/` | 视频分析、行为识别、窗口统计和 R 桥接代码 |
-| `scripts/` | 原生依赖构建与模型下载 |
-| `configs/` | 配置示例和本地配置 |
-| `data/videos/` | 原始视频，统一使用简短英文文件名 |
-| `outputs/runs/` | 正式分析结果 |
-| `outputs/validation/` | 已核验的运行记录 |
-| `outputs/archive/` | 历史和未完成的调试结果 |
-| `logs/` | 构建、运行及环境迁移日志 |
-| `models/` | 模型权重与模型说明 |
-| `external/`, `.runtime/` | 第三方源码与本地原生运行环境 |
-| `docs/`, `tests/`, `requirements/` | 研究规则与说明、测试、可选依赖 |
+## Run the codebook pipeline
 
-## Run
-
-Activate the project environment, then check tools and models:
+From the repository root, activate the project environment. The commands use
+`data/videos/calculus_lecture.webm`, the lecture *Lines, Angle of Inclination,
+and the Distance Formula*. Use a new output directory for each extraction.
 
 ```sh
 conda activate ureca
 python -m classroom_behaviour --check-dependencies
-python -m classroom_behaviour --output-dir outputs/runs/my_first_tracking_run
+python -m classroom_behaviour --pipeline codebook --seconds 120 \
+  --view mask --agent-mode export --output-dir outputs/runs/calculus_codebook_demo
 ```
 
-The default input is **Calculus 1 Lecture 0.1: Lines, Angle of Inclination, and
-the Distance Formula**, `data/videos/calculus_lecture.webm`. The default duration is
-30 seconds. Use a new empty output directory for each run.
-Every run also exports gesture durations in consecutive **30-second windows**
-to `*_windows.csv`, alongside the frame-by-frame recognition and review video.
+Use `--input "/path/to/lecture.mp4"` to change the source, `--full-video` to
+analyse the full recording, or `--teacher-roi X0 Y0 X1 Y1` to isolate the
+teacher. Crop bounds are normalized to the source image. The default crop is
+the full frame. Keep a single teacher in the crop throughout the selection.
+Teacher selection and identity across camera changes are handled manually.
 
-**Teaching-aid detection defaults to OFF.** Choose the mode before starting:
+`--view mask` draws the teacher's silhouette and landmarks on black.
+`--view overlay` retains the original image with a translucent mask, and
+`--view skeleton` draws landmarks on black. The review video is silent.
+On the masked video, the amber EnvisionHGDetector line shows candidate
+intervals and the separate classification line shows whether they were
+reviewed.
+
+### Classify the saved body coordinates
+
+`export` runs local extraction, detection, and head and face recognition, then
+writes the coordinate chunks for body review. To use a ChatGPT account already
+signed in to the local Codex CLI, resume that run:
 
 ```sh
-# Body, hands, head, face and gaze; object detector stays unloaded.
-python -m classroom_behaviour --teaching-aids off --output-dir outputs/runs/body_face_run
-
-# Enable the additional teaching-aid detector (slower).
-python -m classroom_behaviour --teaching-aids on --objects-device mps --output-dir outputs/runs/with_teaching_aids
+codex login status
+python -m classroom_behaviour --pipeline codebook \
+  --resume-run outputs/runs/calculus_codebook_demo \
+  --agent-mode remote --agent-transport chatgpt
 ```
 
-Omitting `--teaching-aids` also selects `off`. The selected mode is printed
-before analysis, recorded in metadata, and shown as disabled in the review
-video when off. Off mode does not check object-model dependencies, load its
-weights, or run object inference. The existing `--no-objects` flag remains an
-alias for `--teaching-aids off`. Body, hand and facial extraction still run.
+If needed, run `codex login` first. This transport uses credentials from your
+signed-in account. Set `codebook.agent_model` in a local config to pin
+a supported model for reproducibility. Repeat the same command to reuse
+validated replies after an interruption. If requests are temporarily
+rate-limited, set `codebook.agent_workers` to `1` for the resume. Use
+`--config configs/classroom.local.json` with a local config.
 
-```sh
-python -m classroom_behaviour --input "/path/to/classroom.mp4" --seconds 30 --output-dir outputs/runs/classroom_30s
-python -m classroom_behaviour --full-video --output-dir outputs/runs/full_lecture
-python -m classroom_behaviour --config configs/classroom.example.json --show-scene --output-dir outputs/runs/scene_run
-python -m classroom_behaviour --view mask --output-dir outputs/runs/mask_run
+For an OpenAI-compatible HTTP endpoint, set `codebook.agent_endpoint` to the
+full chat-completions URL, set `codebook.agent_model`, and place the key in
+`URECA_AGENT_API_KEY` or the variable named by `codebook.agent_key_env`. Run
+`--agent-mode remote --agent-transport http --config configs/classroom.local.json`.
 
-# Fixed crop containing a single teacher; normalized x0 y0 x1 y1.
-python -m classroom_behaviour --teacher-roi 0.1 0.05 0.6 0.95 --output-dir outputs/runs/teacher_crop
+For offline classification, copy `agent_inputs/manifest.json` to
+`responses/manifest.json` and save one JSON reply per candidate chunk, named
+for its ID. Each event must use source-video seconds inside that chunk's
+core interval. The event list can be empty.
 
-# Explicitly disable individual branches for a diagnostic run.
-python -m classroom_behaviour --no-objects --output-dir outputs/runs/without_objects
-python -m classroom_behaviour --no-face --no-objects --output-dir outputs/runs/body_only
+```json
+{"segment_id":"s000007","events":[{"label":"B09","start_s":12.4,"end_s_exclusive":13.1,"side":"right","evidence":"Right thumb held upwards with four fingers curled."}]}
 ```
 
-`--no-face` makes head/face/gaze/depth-dependent labels unknown. `--no-hands`
-also makes object holding unknown. No branch silently falls back to the old
-facial mechanism. Missing required tools fail preflight; individual HMAD model
-failures are reported in metadata and their dependent labels remain unknown.
+```sh
+python -m classroom_behaviour --pipeline codebook \
+  --resume-run outputs/runs/calculus_codebook_demo \
+  --agent-mode import --responses-dir outputs/runs/calculus_codebook_demo/responses
+```
 
-When `--teaching-aids on` is selected, Grounding DINO runs on hand crops for every source frame with usable teacher
-hands. CPU inference can be slow. `--objects-device mps` or `cuda` selects a
-supported accelerator explicitly. An occluded/tiny pen can remain undetected;
-`no_target_object_observed` does not prove the teacher has empty hands.
-Enabling teaching aids together with `--no-hands` is rejected before analysis,
-because holding detection requires hand tracking.
+Remote and import runs regenerate the tables and review video from saved
+measurements. The detector stays local in both cases. See
+[the body input schema](docs/behaviour_rules.md#body-gestures-b01b11)
+for the coordinate fields and how to interpret a pending candidate.
 
-## Setup
+### Read the results
 
-Python body extraction was originally verified with Python 3.12 on macOS Apple
-Silicon. All Python packages live in the `ureca` conda environment;
-native dependencies live in `.runtime/`, and upstream sources in `external/`.
-These directories and downloaded model weights are excluded from Git.
+| File in the run directory | Use |
+| --- | --- |
+| `pose_hands.csv`, `face_local.csv`, `schema.json` | Inspect local body, hand, and native face measurements and quality flags |
+| `segments.csv`, `detector/envision_output/teacher_predictions.csv` | Find the local detector's intervals and inspect frame-level predictions |
+| `agent_inputs/`, `agent_status.json`, `validated_responses/` | Inspect submitted coordinates, review progress, and usable replies |
+| `agent_event_audit.csv`, `codebook_events.csv` | Read coordinate evidence, audit flags, and positive episodes |
+| `codebook_frames.csv`, `codebook_windows.csv` | See per-frame status and frequency, duration, and coverage by window |
+| `*_codebook_mask.mp4`, `manifest.json`, `metadata.json` | Review the silhouette and labels and check how the run was produced |
+
+The codebook uses **10-minute windows** by default. Use `--window-seconds` to
+change the interval. An episode is counted in the window containing its onset.
+Duration is split across windows. Missing tracking and candidates awaiting
+classification contribute unknown time. A code with zero observed time has a
+blank count.
+
+In this workspace, `outputs/runs/calculus_codebook_120s/` contains the reviewed
+two-minute calculus video and the evidence tables. Generated
+videos, measurements, and model bundles are excluded from Git.
+
+## Install or restore dependencies
+
+The project was tested with Python 3.12 on macOS Apple Silicon. Install FFmpeg,
+then install the Python packages and the MediaPipe bundles listed in
+[the model inventory](models/README.md).
 
 ```sh
+conda create -n ureca python=3.12
 conda activate ureca
-python -m pip install -r requirements/objects.txt
-
-# macOS arm64: build pinned OpenFace and install isolated R + matrixcalc.
+python -m pip install -r requirements.txt
 python -m scripts.build_native
-python -m scripts.setup_models --download-hmad --download-object-model
+python -m scripts.setup_models --download-hmad
 python -m classroom_behaviour --check-dependencies
 ```
 
-For body/facial runs only, `requirements.txt` is sufficient for the Python
-dependencies; `requirements/objects.txt` and the Grounding DINO download are
-needed when enabling teaching aids. OpenFace/R/HMAD are still required for faces.
+The native build helper uses conda and Xcode Command Line Tools to build
+the pinned dlib/OpenFace sources and install project-local R with `matrixcalc`.
+On other platforms, provide a working OpenFace `FeatureExtraction`, R, and the
+pinned HMAD checkout with `--openface-bin`, `--rscript`, and `--hmad-dir`.
+The defaults use `external/OpenFace/build/bin/FeatureExtraction`,
+`.runtime/r/bin/Rscript`, and `external/HMAD` when available. MediaPipe may
+require local graphics access on macOS even for CPU inference.
 
-`scripts/build_native.py` requires conda and Xcode Command Line Tools. It installs native
-libraries locally, builds dlib/OpenFace, downloads the four CE-CLM landmark
-experts, and repairs conda R's unquoted path assignments for this workspace's
-spaces. The dlib source build includes one explicit template-argument adjustment
-for modern Apple Clang. Native setup requires downloads and substantial disk
-space; the build helper reuses existing matching checkouts/runtimes.
+### Install the local body detector
 
-The default tools resolve to `external/OpenFace/build/bin/FeatureExtraction`
-and `.runtime/r/bin/Rscript` when present. On another system, follow the
-[official OpenFace installation guide](https://github.com/TadasBaltrusaitis/OpenFace/wiki),
-install R with `matrixcalc`, and supply paths:
-
-```sh
-python -m classroom_behaviour --openface-bin "/path/to/FeatureExtraction" \
-  --hmad-dir "/path/to/HMAD" --rscript "/path/to/Rscript" \
-  --output-dir outputs/runs/native_custom_paths
-```
-
-MediaPipe Pose and Hand models are documented in [models/README.md](models/README.md).
-The former MediaPipe Face model is not required by this pipeline. Attribution,
-upstream revisions and license notes are in [docs/third_party.md](docs/third_party.md).
-On macOS, MediaPipe can require terminal access to graphics services even for
-CPU inference.
-
-## Native processing and importing prior results
-
-OpenFace and HMAD run on a **25 fps analysis copy**, preserving playback speed.
-The source video retains its original FPS/resolution for body/hand/object
-analysis and rendering. Results join by timestamp, with explicit source and
-analysis frame numbers. This avoids HMAD's hard-coded 0.04 s interval assumption
-misinterpreting the approximately 29.97 fps lecture video.
-
-Native measurements and R sequence inference are retained under `native/`.
-HMAD runs in a fresh copy of its sources/models under each output directory;
-the pinned checkout is unchanged. The adapter normalizes the nonportable R
-encoding alias `UTF8` to `UTF-8` in that copy, recording affected files. Empty
-zero-duration EBMAD boundaries are counted and ignored; reversed or overlapping
-intervals are rejected.
-
-To reuse a matching zero-start 25 fps OpenFace CSV:
+EnvisionHGDetector 3.0.8 runs in a separate Python environment with its bundled
+LightGBM model. The local worker uses its video interface and Holistic features
+to generate candidates. The setup helper defers unused CNN imports on macOS.
+If the project-local R environment provides OpenMP, the helper reuses it.
+Otherwise install OpenMP for LightGBM, for example with `brew install libomp`.
 
 ```sh
-python -m classroom_behaviour --openface-csv "/prior/native/processed/analysis.csv" \
-  --no-objects --output-dir outputs/runs/reuse_measurements
+python -m venv .runtime/envision
+.runtime/envision/bin/python -m pip install -r requirements/envision-macos.txt
+.runtime/envision/bin/python -m pip install --no-deps envisionhgdetector==3.0.8
+.runtime/envision/bin/python -m scripts.setup_envision
 ```
 
-To reuse HMAD inference too, add `--hmad-results /prior/native/hmad_results`.
-Those exports must include the adapter's `manifest.json` and canonical TSV
-files; source hash, OpenFace CSV hash, crop and analysis FPS must match. Raw
-HMAD tables are retained for review, but are not accepted as this canonical
-import format without conversion. Importing prior results still requires the
-matching source video. It does not install OpenFace or R on the importing host.
-Provenance-matched native exports may cover a longer source prefix than the
-requested render duration. Frame-level coverage in metadata then describes the
-available native analysis context, while `frames_with_face` counts the rendered
-source frames. Native event times are clipped to the rendered duration.
+The CLI automatically looks for `.runtime/envision/bin/python`. Supply
+`--envision-python` to use a different installation. If Envision is unavailable,
+the pipeline still produces local measurements and head and face results. You
+can resume detection later or pass `--detector-segments FILE.csv` with a matching
+provenance sidecar. See [detector import](docs/behaviour_rules.md#detector-import).
 
-## Configuration and rules
+### Reuse native face measurements
 
-[docs/behaviour_rules.md](docs/behaviour_rules.md) defines each rule, threshold, timing,
-coordinate convention, missing-data policy and limitation. Copy
-[configs/classroom.example.json](configs/classroom.example.json) to your own file
-and adjust it. Its sections are `body`, `face`, `head`, `gaze`, `camera_motion`,
-`objects`, `scene` and `confirmation_s`.
+Pass `--openface-csv /prior/native/processed/analysis.csv` to reuse a zero-start
+25 fps OpenFace export. Add `--hmad-results /prior/native/hmad_results` to reuse
+the canonical HMAD tables and their manifest. Combined imports check the source
+and OpenFace CSV hashes, crop, analysis rate, and coverage. A matching longer
+native analysis can supply measurements for a shorter source prefix.
 
-Head/gaze directions mean image left/right in unmirrored input. The default
-head signs follow OpenFace's rotation matrix: positive raw yaw turns toward
-image left, and positive raw pitch tilts downward. Validate direction settings
-against your footage before drawing research conclusions. Torso facing uses
-separate MediaPipe world geometry: the back-of-classroom camera defaults to
-class-facing toward the camera (0 degrees), board-facing away (180 degrees).
+## Legacy review
 
-BAGMAD's `eye contact` output is retained as a model prediction. Semantic
-`gaze_toward_reference` / `gaze_away_reference` labels remain unknown until
-`gaze.reference_validated` is true and a calibration description is supplied.
-A statistical gaze region is not automatically the students, board or camera.
+`--pipeline legacy`, also selected when `--pipeline` is omitted, retains the
+earlier rule-based body labels and native head, face, blink, and gaze outputs.
+Its default reporting window is 30 seconds. See [legacy review rules and
+outputs](docs/legacy_review.md) for camera movement, scene zones, teaching-aid
+holding, and window regeneration.
 
-Use a fixed camera and a single selected teacher. The system does not perform
-active-speaker selection or persistent teacher re-identification. A fixed
-`--teacher-roi` can exclude other people. Scene polygons and exported object
-boxes are relative to the selected crop, which is the full image by default;
-metadata contains the crop offset for conversion to source-image coordinates.
-Zones, groups and desks require annotations. Missing legs prevent rules such
-as walking and standing. Python merging streams frames, while upstream HMAD
-loads the selected sequence into R memory; use manageable clips for long videos.
+Teaching-aid detection is optional in both modes. Install
+`requirements/objects.txt` and run `python -m scripts.setup_models --download-object-model`
+before enabling `--teaching-aids on`. To diagnose tracking, `--no-face` disables
+native head and face analysis, and `--no-hands` disables the MediaPipe Hands
+tracker. Rules lacking their required observations remain unknown.
 
-## Outputs
+## Repository map
 
-Each successful run writes:
-
-| Output | Contents |
+| Path | Purpose |
 | --- | --- |
-| `*_behaviours.mp4` | Silent source-resolution/FPS video, body/mask/hand overlays, native facial landmarks/gaze arrows, confirmed objects and labels |
-| `*_frames.csv` | Raw/confirmed states, smile category, holding status/types, per-modality evidence and native AU/pose/gaze measurements |
-| `*_events.csv` | `confirmed_posture`, native `hmad_interval` and `completed_cycle` records, with source and exclusive end times |
-| `*_windows.csv` | One row per behaviour per consecutive 30-second window: active/observed/unknown seconds, activity percentage and event counts |
-| `*_metadata.json` | Effective settings, tool/model/source hashes, model revisions, native component status, coverage and crop/time mapping |
-| `*_preview.jpg` | Representative rendered frame |
-| `face_analysis.jsonl` | Native face measurements joined to HMAD labels on the 25 fps analysis timeline |
-| `face_annotations.jsonl`, `head_cycles.jsonl` | Quality-masked native intervals and completed head-cycle details |
-| `native/` | Analysis clip, original OpenFace CSV/logs, canonical HMAD exports, working/native tables and available ELAN annotations |
+| `classroom_behaviour/` | CLI, measurement extractors, codebook detection and classification, native face bridge, and reporting |
+| `scripts/`, `requirements/` | Active native build, model setup, Envision compatibility, and optional dependencies |
+| `configs/`, `models/` | Example configuration, model inventory, and local model files |
+| `data/videos/` | Source recordings kept locally |
+| `outputs/runs/`, `outputs/validation/`, `outputs/archive/` | Current runs, verification runs, and historical artifacts |
+| `external/`, `.runtime/` | Local upstream source checkouts and runtimes |
+| `docs/`, `docs/history/` | Current recognition and attribution documentation, and prior repository migration records |
+| `tests/` | Tracking, rules, transport, timing, and CLI regression tests |
 
-Frame CSV uses `1` for true, `0` for false, blank for unknown. Native HMAD intervals
-and completed cycles bypass the common 0.25 s posture gate. Holding uses its own
-0.4 s confirmation. Event CSV rows are emitted as available, not globally sorted;
-use timestamps when ordering them. Interrupted runs can leave partial outputs;
-only a successful run writes the final metadata file.
-
-## Gesture duration windows
-
-Recognition runs continuously across the selected video; window boundaries do
-not reset tracking or confirmation. The existing frame-level labels and video
-overlays remain available. OpenFace/HMAD still performs offline sequence analysis;
-this export does not add live camera recognition. The window CSV is written when
-analysis finishes and uses **video time**, regardless of processing speed.
-
-The default windows are `[0,30)`, `[30,60)`, `[60,90)`, and so on. The last window
-can be shorter. A `--seconds 120` selection produces exactly four windows, even
-when the encoded video includes a fractional final frame at 29.97 fps. Full-video
-runs summarize the entire decoded duration. Change the window size if needed:
-
-```sh
-# Four consecutive 30-second windows; teaching-aid detection stays off.
-python -m classroom_behaviour --seconds 120 --output-dir outputs/runs/gesture_windows_2min
-
-# Entire source, with a shorter summary interval.
-python -m classroom_behaviour --full-video --window-seconds 15 --output-dir outputs/runs/gesture_windows_15s
-```
-
-Each row identifies `window_index` (starting at 1), `window_start_s`,
-`window_end_s_exclusive`, `window_duration_s`, and `behaviour`. Its measurements are:
-
-| Column | Meaning |
-| --- | --- |
-| `active_seconds` | Total confirmed gesture duration within the window; overlapping/adjacent positive intervals are merged |
-| `inactive_seconds` | Observable time without that confirmed gesture, including candidates awaiting confirmation |
-| `observed_seconds` | Time for which that behaviour has a known frame-level state |
-| `unknown_seconds` | Missing/invalid detection time, including disabled branches |
-| `active_percent_observed` | `100 × active_seconds / observed_seconds` |
-| `event_count` | Episodes starting in this window; completed head cycles are counted in their completion window |
-| `count_basis` | `episode_start` or `cycle_completion` |
-| `events_overlapping` | Episodes/cycles with observable active time in this window, including those starting earlier |
-
-“Frequency in seconds” is represented by `active_seconds`; `event_count` supplies
-the separate occurrence count. For example, a smile from 29 to 32 seconds adds
-1 active second to the first window and 2 to the second. Its event count is 1
-in the first window and 0 in the second; `events_overlapping` is 1 in both.
-
-Durations use confirmed event intervals intersected with known frame coverage.
-Native facial intervals retain their subframe timing. Nods/shakes use the motion
-span of completed cycles, rather than their single completion-frame label. Cycles
-not completed within the selected prefix are excluded. Unknown gaps split observed
-episodes. For each behaviour, active + inactive = observed, and observed + unknown
-= window duration (subject to six-decimal rounding). Different behaviours can
-overlap, so their durations should not be summed into total video length.
-When a behaviour is wholly unknown in a window, activity, percentage and counts
-are blank; observed time is zero. A disabled teaching-aid detector therefore
-does not report a false zero-duration detection result.
-
-To generate a window CSV from existing frame/event exports without rerunning models:
-
-```sh
-python -m classroom_behaviour.window_summary --metadata "/prior/run/video_metadata.json"
-# Older 120s runs may contain an encoded fractional tail; select the exact prefix:
-python -m classroom_behaviour.window_summary --metadata "/prior/run/video_metadata.json" --duration-seconds 120
-```
-
-The helper writes/replaces only `*_windows.csv` (or the path given by `--output`).
-New runs record window settings, coverage policy and the CSV path in metadata.
-
-## Verification
+Third-party versions and license links are in [third-party sources](docs/third_party.md).
+Adjust the settings in [classroom.example.json](configs/classroom.example.json)
+for the camera and recording. Detector thresholds and classification rules should
+be checked against annotated classroom footage before using the reported counts
+as research measurements.
 
 ```sh
 python -m unittest discover -s tests -v
 python -m classroom_behaviour --help
-python -m classroom_behaviour --check-dependencies
 ```
-
-The tests cover existing body/hand geometry plus native timestamp joins, 25 fps
-validation, HMAD quality/unknown masks, short blinks, head rotation and completed
-cycles, camera zoom/cuts, head-only leaning, hand/object contact, ambiguity,
-confirmation resets, window boundaries/duration accounting and unknown coverage,
-and imported native results merged into an encoded video and window CSV.
-Runtime verification results are recorded in generated output directories.
-Successful execution does not establish detection accuracy; annotated classroom
-clips are still needed to measure errors and tune thresholds.
-
-Verified on 12 November 2026:
-
-| Check | Result |
-| --- | --- |
-| Automated tests | 56 passed, including detector selection, window timing and CSV integration |
-| 30-second window export | Existing 2-minute body/face results summarized into 4 windows × 51 behaviours = 204 rows; body durations cross-checked against frame states and head-cycle counts against events; see `outputs/validation/calculus_2min_test/*_windows.csv` |
-| Native OpenFace extraction | 751 analysis frames at 25 fps covering the 30-second lecture selection |
-| Current HMAD bridge | Head model, AUs, smiles, brows, blink model, gaze model and ELAN export all succeeded; see `outputs/validation/native_current_verified/` |
-| Native/body video run | 900 source frames decoded and matched 900 CSV rows, 30.03 s; see `outputs/validation/openface_hmad_30s_final/verification.json` |
-| All-branches video run | 90 frames / 3.003 s with real Grounding DINO inference; see `outputs/validation/all_tracking_3s/verification.json` |
-
-The all-branches sample produced object candidates but **no confirmed holding
-episode**. Camera-relative movement stayed unknown because the footage did not
-provide sufficient consistent torso evidence. These are execution/coverage
-results, not accuracy claims. The 3-second all-branches CPU run took about
-210 seconds on this workspace, so longer object-enabled runs can take much
-longer than playback. Existing native measurements were reused for rendering;
-the original OpenFace extraction and fresh current R bridge were also tested
-separately. Historical MediaPipe-only outputs are not validation of this backend.
-A real Grounding DINO inference on the Apple M4 MPS device also completed
-successfully; that smoke check is in `outputs/validation/object_model_smoke/mps_result.json`.

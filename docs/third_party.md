@@ -42,6 +42,15 @@ video record: The case of eyebrows raising and frowning*, and Rauzy and Amoyal
 (2023), *Automatic tool to annotate smile intensities in conversational
 face-to-face interactions*, along with the repository as requested by its wiki.
 
+## EnvisionHGDetector
+
+[WimPouw/envisionhgdetector](https://github.com/WimPouw/envisionhgdetector)
+provides the local body-gesture candidate detector for the research codebook.
+The project uses release `3.0.8` and its bundled LightGBM weights. The run
+records the package version and weight hash. The MIT license is included in
+the installed distribution. The project-local setup helper defers unused CNN
+imports on macOS and leaves the LightGBM weights and inference path intact.
+
 ## Grounding DINO and Transformers
 
 [IDEA-Research/GroundingDINO](https://github.com/IDEA-Research/GroundingDINO),
@@ -62,10 +71,6 @@ Transformers, tokenizers and safetensors under their respective licenses.
 
 The body/hand extractor uses MediaPipe and Google's official Pose/Hand model
 bundles. Model URLs and checksums are in [models/README.md](../models/README.md).
-The former MediaPipe Face utility/model is retained for standalone helpers;
-it is not the active head/expression/gaze mechanism in `classroom_behaviour/cli.py`.
-
-The project also uses NumPy, OpenCV, Pillow and SciPy. Standalone gesture rules
-in `classroom_behaviour/body_gestures.py` have no game-controller or keyboard-automation dependency.
+The project also uses NumPy, OpenCV, Pillow and SciPy.
 FFmpeg creates the analysis copy; R and matrixcalc run HMAD. Respect each
 package's license when redistributing environments or executables.

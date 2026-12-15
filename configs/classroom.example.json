@@ -82,5 +82,32 @@
     "relative_motion_palm_widths": 0.65,
     "hand_association_shoulder_widths": 0.5,
     "min_palm_px": 8.0
+  },
+  "codebook": {
+    "include_move": false,
+    "detector_negative": true,
+    "gesture_threshold": 0.6,
+    "motion_threshold": 0.6,
+    "detector_min_length_s": 0.5,
+    "detector_min_gap_s": 0.3,
+    "context_s": 0.25,
+    "sample_hz": 10,
+    "chunk_s": 6,
+    "max_csv_bytes": 90000,
+    "model_context_tokens": 120000,
+    "max_output_tokens": 2600,
+    "agent_endpoint": "",
+    "agent_model": "",
+    "agent_key_env": "URECA_AGENT_API_KEY",
+    "agent_workers": 3,
+    "request_attempts": 3,
+    "request_timeout_s": 60,
+    "calibration_s": 2,
+    "neutral_roll_deg": null,
+    "tilt_on_deg": 12,
+    "tilt_off_deg": 8,
+    "compensate_torso_roll": true,
+    "face_min_s": 0.12,
+    "merge_gap_s": 0.2
   }
 }
