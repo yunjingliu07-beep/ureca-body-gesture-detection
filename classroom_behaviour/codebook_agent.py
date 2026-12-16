@@ -214,10 +214,7 @@ class ChatGPTCodex:
         instructions, data = (message["content"] for message in request["messages"])
         supplied = decode(data)
         coordinates = supplied.pop("csv")
-        prompt = ("Classify only the supplied numeric observations. Answer directly in the required JSON schema. "
-                  "Do not call tools or inspect files. Use timestamps from the supplied data and use the exact "
-                  "core endpoint if an event persists through the end of a core.\n\n"
-                  f"{instructions}\n\n{json.dumps(supplied, ensure_ascii=False)}\n\nCoordinate CSV:\n{coordinates}")
+        prompt = f"{instructions}\n\n{json.dumps(supplied, ensure_ascii=False)}\n\nCoordinate CSV:\n{coordinates}"
         with TemporaryDirectory(prefix="ureca-chatgpt-") as directory:
             work = Path(directory)
             schema = work / "schema.json"

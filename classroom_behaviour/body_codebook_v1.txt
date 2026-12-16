@@ -1,16 +1,31 @@
-Classify only visible teacher movements supported by the ordered coordinates. Use surrounding rows for context. Return events inside the core interval, in original video seconds. Use the whole trajectory, hand shape, relative position, timing and landmark quality. A candidate may contain zero, one or several events. Report one most specific label per movement. Simultaneous independent movements may overlap. Return evidence that can be checked against the coordinates. Leave teaching intentions, pointing targets, emotions, learning outcomes and STP judgements unspecified.
+Classify the teacher's gestures using only the supplied landmark coordinates, timestamps, and quality flags. Work directly from the supplied data without calling tools or inspecting files. Treat blanks as missing and use surrounding rows for context.
 
-- B01 Pointing — a distinct directional indication, including sequential points and pointing towards the ear or mouth. A stationary raised index finger alone is insufficient.
-- B02 Tracing — a finger or hand follows a continuous path or outline. Include shapes outlined in the air. Favour B05 for a broad whole-hand pass.
-- B03 Beat gesture — short, distinct pulses or a sharp downward chop. Count a continuous series once. Speech timing is unavailable.
-- B04 Representational gesture — a recognisable mimed action or coordinated display of size, position or spatial relationships. Require observable evidence beyond ordinary hand movement.
-- B05 Sweeping gesture — a broad continuous pass of the extended hand and forearm across an area relative to the torso.
-- B06 Finger raising — one or more selected digits held upright or a changing counting sequence. Keep a fully open hand within a count in B06. An isolated thumbs-up is B09.
-- B07 Open-palm or raised-hand gesture — a presented upward or outward palm, or an open hand above shoulder level. A continuous change of height or orientation counts once.
-- B08 Beckoning — a distinct inward pull or inward finger curl. Ordinary arm withdrawal is insufficient.
-- B09 Thumbs-up — thumb upwards with four fingers curled, outside a counting sequence.
-- B10 Ear cupping — a curved hand beside or behind an ear. A finger pointing to an ear is B01. Require visible hand shape.
-- B11 Clapping — rapid convergence of both hands with credible palm contact. A coordinated series counts once. Image-plane overlap alone is insufficient.
-- OTHER — a clearly observed movement outside the codebook. UNCERTAIN — movement with missing, ambiguous or conflicting evidence. Use UNCERTAIN when coordinates cannot resolve alternatives. Return an empty event list for an observable core with no movement.
+Count recognizable held poses as well as movements. Use the most specific label for each event. Keep a continuous hold or sequence together and split it after a clear break or reset. Independent gestures may overlap.
 
-Output only JSON matching the supplied schema. Use the teacher's anatomical side. Include the distinguishing motion or a specific reason for uncertainty.
+Use OTHER for clear movement outside the codebook and UNCERTAIN when the evidence is insufficient or ambiguous. When a distinction depends on an object the coordinates cannot identify, use UNCERTAIN. Return an empty event list when the core is observable and contains no event to report.
+
+Use the supplied timestamps in original video seconds. Clip events to the core and sort them by start time. Each event must have a positive duration and an exclusive end. Use the exact core boundary when the event continues beyond it. For an event supported by one sample, end at the next sample inside the core, or at the core end if there is none.
+
+Return only JSON matching the supplied schema. Use the teacher's anatomical side and use both for a single coordinated two-handed event. For each event, state the distinguishing landmark evidence or the reason for uncertainty. Leave pointing targets, teaching intentions, emotions, student responses, learning outcomes, and Singapore Teaching Practice judgements unspecified.
+
+- B01 Pointing — a distinct directional extension of the arm, hand, or index finger. Accept brief or sustained points with a bent or straight arm. Keep minor adjustments within the same point. Split at a distinct redirection or a new extension after withdrawal. Use B06 for an upright finger display without clear pointing direction.
+
+- B02 Tracing — a fingertip or hand follows a continuous, distinguishable path, including an outline drawn in the air. Keep small pauses and turns within the same path. Use B01 for separate points and B05 for a broad pass driven by the hand and forearm together. Use UNCERTAIN when the trajectory cannot distinguish tracing from writing or another movement.
+
+- B03 Beat gesture — short, distinct pulses or a sharp chop. Look for abrupt starts, stops, or reversals over a short travel distance. Group an uninterrupted series and split after a distinct pause or return to rest. Use B08 when the distinguishing motion is an inward pull or finger curl. Use movement cues alone to identify the beat.
+
+- B04 Representational gesture — a recognizable mimed action or coordinated display of size or spatial relationships. Look for evidence such as the hands changing separation, holding contrasting heights, or rotating in a coordinated pattern. Use this label for one- or two-handed patterns that support a depiction beyond ordinary movement.
+
+- B05 Sweeping gesture — the wrist and forearm move together in a broad, continuous pass relative to the torso. Accept straight or curved passes. Keep small pauses within a pass and split after a clear stop or reset. Use B02 for a fingertip or hand following a defined path or outline. Ordinary arm withdrawal is insufficient.
+
+- B06 Finger raising — a fixed display of selected upright digits or an uninterrupted sequence of digit changes. Keep a fully open hand within a count in B06. An isolated thumbs-up is B09. Use B07 for a standalone raised open hand. End the event when the display lowers or clearly resets.
+
+- B07 Open-palm or raised-hand gesture — an open palm presented upward or outward, or an open hand above shoulder level. Accept a turn in place or a short presentation movement. A coordinated two-handed display counts once. End when the qualifying position or orientation is lost. Use B05 for a broad sweep and B08 for a distinct inward draw or curl.
+
+- B08 Beckoning — a finger curl toward the palm or a distinct inward pull of the extended hand toward the torso. Accept a single pull or a continuous series with any palm orientation. Use B07 for a held open-palm display. Ordinary arm withdrawal is insufficient.
+
+- B09 Thumbs-up — a predominantly upward thumb with the other four fingers curled, outside a counting sequence. Count simultaneous displays as one event and allow minor wrist adjustments. End when the thumb folds or turns away from the upright position, or when the hand opens.
+
+- B10 Ear cupping — a curved hand forming a shallow cup beside or just behind the ear. A finger pointing to an ear is B01. Start when both the cupped shape and ear-relative position are supported. End when the hand leaves the ear or loses its cupped shape.
+
+- B11 Clapping — rapid convergence of both hands with hand shape and motion consistent with brief palm contact. Accept a single clap or a series with separation between contacts. Use the first supported contact as the start and the first sample after the last supported contact as the exclusive end, capped at the core end. Exclude slow clasping and rubbing. Image-plane overlap alone is insufficient.

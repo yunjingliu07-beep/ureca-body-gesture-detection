@@ -126,9 +126,11 @@ class SegmentTests(unittest.TestCase):
 
 class AgentTests(unittest.TestCase):
     def test_chatgpt_uses_signed_in_cli_and_only_passes_coordinate_prompt(self):
-        payload = {"messages": [{"content": "Synthetic classification test"},
-                                {"content": json.dumps({"core": {"segment_id": "s000001"},
-                                                        "csv": "segment_id,frame_index\ns000001,0\n"})}]}
+        instructions = PROMPT.read_text().strip()
+        metadata = {"core": {"segment_id": "s000001"}}
+        coordinates = "segment_id,frame_index\ns000001,0\n"
+        payload = {"messages": [{"content": instructions},
+                                {"content": json.dumps({**metadata, "csv": coordinates})}]}
         requests = []
 
         def run(command, **kwargs):
@@ -141,7 +143,8 @@ class AgentTests(unittest.TestCase):
             self.assertIn("read-only", command)
             self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
             self.assertNotIn("CODEX_API_KEY", kwargs["env"])
-            self.assertIn("s000001,0", kwargs["input"])
+            self.assertEqual(kwargs["input"],
+                             f"{instructions}\n\n{json.dumps(metadata)}\n\nCoordinate CSV:\n{coordinates}")
             self.assertNotIn("classroom_behaviour", kwargs["input"])
             requests.append(command)
             if len(requests) == 1:
@@ -188,7 +191,9 @@ class AgentTests(unittest.TestCase):
             settings = replace(Settings(), agent_endpoint="http://127.0.0.1:8080/v1/chat/completions",
                                agent_model="mock")
             payload = make_payload(path, candidate, schema, settings)
-            outbound = json.loads(json.loads(payload)["messages"][1]["content"])
+            system_message, user_message = json.loads(payload)["messages"]
+            self.assertEqual(system_message, {"role": "system", "content": PROMPT.read_text().strip()})
+            outbound = json.loads(user_message["content"])
             self.assertNotIn("source_sha256", outbound)
             self.assertNotIn("roi_x", outbound["csv"])
             self.assertIn("right_hand_0_x", outbound["csv"])
